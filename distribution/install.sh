@@ -372,6 +372,9 @@ install_snell_service() {
   systemctl daemon-reload
   systemctl enable --now snell-sb-panel-apply.path >/dev/null
   systemctl is-active --quiet snell-sb-panel-apply.path || die "Snell 用户服务同步器启动失败。"
+  if [[ -f ${TMP_DIR}/runtime/install-snell-extras.sh ]]; then
+    bash "${TMP_DIR}/runtime/install-snell-extras.sh" panel || warn "Snell 计量未就绪，请检查 nftables 和采集服务。"
+  fi
 }
 
 install_panel_upgrade_service() {
@@ -413,6 +416,7 @@ rollback_lightweight_node() {
   [[ -n ${LIGHTWEIGHT_BACKUP} && -d ${LIGHTWEIGHT_BACKUP} ]] || return 0
   warn "完整版安装未完成，正在恢复原轻量版。"
   systemctl stop sb-panel.service sing-box-sb-panel.service >/dev/null 2>&1 || true
+  systemctl disable --now nodrivo-snell-meter@panel.service >/dev/null 2>&1 || true
   [[ ! -d ${LIGHTWEIGHT_BACKUP}/etc-sailbox-node ]] || mv "${LIGHTWEIGHT_BACKUP}/etc-sailbox-node" /etc/sailbox-node
   [[ ! -d ${LIGHTWEIGHT_BACKUP}/opt-sailbox-node ]] || mv "${LIGHTWEIGHT_BACKUP}/opt-sailbox-node" /opt/sailbox-node
   local path source unit enabled active
@@ -440,7 +444,7 @@ replace_lightweight_node() {
   LIGHTWEIGHT_BACKUP=${BACKUP_ROOT}/${stamp}-lightweight-before-full
   install -d -m 0700 "${LIGHTWEIGHT_BACKUP}"
   {
-    for unit in sailbox-node.service snell-sailbox-node-apply.path sailbox-node-cert-renew.timer; do
+    for unit in sailbox-node.service snell-sailbox-node-apply.path sailbox-node-cert-renew.timer nodrivo-snell-meter@node.service; do
       enabled=$(systemctl is-enabled "${unit}" 2>/dev/null || true)
       active=$(systemctl is-active "${unit}" 2>/dev/null || true)
       printf '%s %s %s\n' "${unit}" "${enabled:-unknown}" "${active:-inactive}"
@@ -459,6 +463,9 @@ replace_lightweight_node() {
     systemctl disable --now "${unit}" >/dev/null 2>&1 || true
   done <"${LIGHTWEIGHT_BACKUP}/unit-state.txt"
 
+  if [[ -x /usr/local/libexec/nodrivo-snell-meter ]]; then
+    python3 -I /usr/local/libexec/nodrivo-snell-meter node --remove || warn "请检查原轻量节点 Snell 计数表。"
+  fi
   [[ ! -d /etc/sailbox-node ]] || mv /etc/sailbox-node "${LIGHTWEIGHT_BACKUP}/etc-sailbox-node"
   [[ ! -d /opt/sailbox-node ]] || mv /opt/sailbox-node "${LIGHTWEIGHT_BACKUP}/opt-sailbox-node"
   while IFS= read -r path; do
